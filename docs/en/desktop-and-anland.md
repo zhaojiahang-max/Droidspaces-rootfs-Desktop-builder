@@ -8,13 +8,15 @@ When `desktop_autostart` is enabled, the RootFS installs `desktop-session.servic
 
 | Desktop and backend | Manual command |
 | --- | --- |
-| KDE + X11 (unsupported on Arch) | `DISPLAY=:5 startplasma-x11` |
-| KDE + Anland Wayland | `startplasma-wayland` |
-| KDE Mobile + Anland Wayland | `startplasmamobile` |
-| GNOME + Anland Wayland | `gnome-session --session=gnome` |
+| KDE + X11 (unavailable on Fedora 45 and Arch) | `DISPLAY=:5 startplasma-x11` |
+| KDE + Anland Wayland / Zygone | `startplasma-wayland` |
+| KDE Mobile + Anland Wayland / Zygone | `startplasmamobile` |
+| GNOME + Anland Wayland / Zygone | `gnome-session --session=gnome` |
 | Anland Next | `/usr/bin/anland-session` |
-| Niri | `/usr/bin/niri-anland` |
-| Hyprland | `/usr/bin/hyprland-anland` |
+| Niri + Anland Wayland | `/usr/bin/niri-anland` |
+| Niri + Zygone (Fedora 43/44/45, Arch) | `start-desktop-session` |
+| Hyprland + Anland Wayland | `/usr/bin/hyprland-anland` |
+| Hyprland + Zygone (Arch) | `start-desktop-session` |
 | Mango | `/usr/bin/mango-anland` |
 | Denial | `/usr/bin/denial-anland` |
 
@@ -30,9 +32,7 @@ startplasma-x11
 
 ### Anland Wayland host setup
 
-Anland Wayland supports Debian 13, Ubuntu 26, Fedora 43/44, and Arch. Arch KDE uses Anland Wayland only. KDE uses patched KWin/Xwayland; GNOME uses patched Mutter and installs a full desktop with common applications. Niri, Hyprland, Mango, and Denial include a lightweight session, terminal, XDG portal, audio, and fonts for users to extend. Their ARM64 packages are published by [`droidspaces-package`](https://github.com/Goldzxcbug/droidspaces-package) and installed from the matching Release during RootFS creation.
-
-Each lightweight compositor has its own `desktops/<slug>.sh` profile; the profile writes the session and Anland/Mesa environment to `/etc/environment`, like the other desktop profiles. The shared desktop launcher runs each packaged compositor command directly without a session wrapper.
+Anland Wayland supports Debian 13, Ubuntu 26, Fedora 43/44/45, and Arch. KDE on Fedora 45 and Arch is Wayland-only (Anland Wayland or Zygone Wayland). Under Anland Wayland, KDE uses patched KWin/Xwayland; GNOME uses patched Mutter and installs a full desktop with common applications. Niri, Hyprland, Mango, and Denial include a lightweight session, terminal, XDG portal, audio, and fonts for users to extend. Their ARM64 packages are published by [`droidspaces-package`](https://github.com/Goldzxcbug/droidspaces-package) and installed from the matching Release during RootFS creation.
 
 Prepare the Android device:
 
@@ -49,20 +49,46 @@ Prepare the Android device:
 
 Start the container and log in as the normal user. For KDE run `startplasma-wayland`; KDE Mobile uses `startplasmamobile`; GNOME uses `gnome-session --session=gnome`.
 
+### Zygone host setup and usage
+
+The `zygone-wayland` display backend runs stock Wayland desktops and compositors directly from official ARM64 distribution repositories (no third-party COPR/AUR and no Anland patched packages):
+
+- `KDE`, `KDE mobile`, `GNOME`: Debian 13, Ubuntu 26, Fedora 43/44/45, and Arch.
+- `Niri`: Fedora 43/44/45 and Arch (upstream `niri` + `xwayland-satellite` with default `config.kdl`).
+- `Hyprland`: Arch (official `extra` repo `hyprland` + `xdg-desktop-portal-hyprland` + `xorg-xwayland`).
+- Debian 13/Ubuntu 26 lack official apt `niri`/`hyprland` packages and Fedora 43–45 orphaned `hyprland` in official repos, so those combinations are intentionally omitted.
+
+1. **Host preparation**: Install the Zygone KernelSU/Magisk module (`v1.3.0+`) on Android, ensure `zygone daemon` is running, and verify host readiness with `zygone check`.
+2. **Container bind mount**: Zygone RootFS archives ship a generated `container.config` with `enable_anland=0`, `enable_termux_x11=0`, `enable_pulseaudio=0`, and the required bind mount:
+
+   ```text
+   /data/local/zygone/guest:/run/zygone
+   ```
+
+   If configuring the container manually, add this bind mount and keep Termux:X11 and Anland disabled. On auto-start, `start-desktop-session` waits for `/run/zygone/wayland-0` and sources `/run/zygone/env`.
+3. **Audio**: The image installs `/etc/pipewire/pipewire.conf.d/zygone.conf` so PipeWire routes output through `pipe-tunnel` to `/run/zygone/speaker`; PulseAudio is not needed.
+4. **Returning to Android and re-entering**: Use the Zygone menu/gesture to return to Android while keeping the desktop session alive, then run `zygone show` on the host to re-enter the desktop.
+5. **Scaling and orientation**: Adjust display scaling in the Zygone menu; do **not** rotate the screen inside KDE/GNOME display settings.
+6. **GNOME runtime mode**: GNOME 49/50 (Ubuntu 26, Fedora 43/44/45, Arch) launches via a systemd user drop-in with `gnome-shell --devkit` and preloads the `mutter-devkit` touch shim (`/usr/local/lib/droidspaces/libmdk-touch-shim.so`) so touch, pointer, and keyboard remain active simultaneously; Debian 13 (GNOME 48) uses a drop-in with `gnome-shell --nested --wayland`.
+
+### Fcitx5 input method
+
+Enable `enable_srf` when building the RootFS to install Fcitx5. Chinese builds include Pinyin by default. In a text field, press `Ctrl+Space` to switch input methods. GTK3/4 and recent Qt6 apps prefer the native Wayland input protocol. XWayland apps use XIM or the GTK and Qt input modules with the same Fcitx5 instance. Native GTK and Qt apps on Anland Next use the Fcitx5 toolkit modules.
+
+Chrome in Wayland images defaults to Wayland input. To check XWayland, quit any open Chrome windows, run `google-chrome --ozone-platform=x11`, and test Pinyin in the address bar. You can also launch GTK apps with `GDK_BACKEND=x11` and Qt apps with `QT_QPA_PLATFORM=xcb` to test their XWayland input.
+
 ### Install or update Anland desktop packages
 
-The build fetches matching packages automatically. To install them separately in a running ARM64 RootFS, run from the repository root:
+The build fetches matching packages automatically. To install them separately in a running ARM64 RootFS, run inside the container:
 
 ```bash
-sudo ./scripts/tui/install-anland-kde.sh
+sudo install-anland-kde
 ```
 
-The GNOME installer runs on Debian 13, Ubuntu 26, Fedora 43/44, and Arch Linux ARM:
+The GNOME installer runs on Debian 13, Ubuntu 26, Fedora 43/44/45, and Arch Linux ARM:
 
 ```bash
-sudo ./scripts/tui/install-anland-gnome.sh
+sudo install-anland-gnome
 ```
-
-The in-container installer supports Debian, Ubuntu, Fedora, and Arch packages and reads the matching target from the `anland-gnome-packages` Release manifest.
 
 See the [script guide](../../scripts/README_english.md#anland-kde-installer) for installer options, download sources, and verification.

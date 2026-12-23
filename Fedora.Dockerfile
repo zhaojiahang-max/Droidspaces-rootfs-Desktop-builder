@@ -1,4 +1,5 @@
-FROM fedora:43 AS customizer
+ARG FEDORA_VERSION=43
+FROM fedora:${FEDORA_VERSION} AS customizer
 
 #######################################################
 ARG DESKTOP
@@ -13,8 +14,8 @@ ARG ENABLE_zip_ARG
 ARG ENABLE_docker_ARG
 ARG ENABLE_srf_ARG
 ARG DISPLAY_BACKEND
-ARG ENABLE_8gen2_wayland_ARG
 ARG ENABLE_systemd257_ARG
+ARG ENABLE_chrome_ARG=true
 ARG USERNAME
 ARG ANLAND_RELEASE_REPOSITORY=Goldzxcbug/droidspaces-package
 ARG ANLAND_PACKAGE_REVISION=unknown
@@ -22,31 +23,10 @@ ARG ANLAND_PACKAGE_REVISION=unknown
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# 通用 Droidspaces USB Manager 安装器
-COPY scripts/install-usb-manager.sh /usr/local/sbin/install-droidspaces-usb-manager
-COPY scripts/systemd257.sh /usr/local/sbin/systemd257
-COPY scripts/tui/install-anland-kde.sh /usr/local/sbin/install-anland-kde
-COPY scripts/tui/install-anland-gnome.sh /usr/local/sbin/install-anland-gnome
-COPY scripts/tui/install-anland-next.sh /usr/local/sbin/install-anland-next
-COPY scripts/tui/install-anland-niri.sh /usr/local/sbin/install-anland-niri
-COPY scripts/tui/install-anland-hyprland.sh /usr/local/sbin/install-anland-hyprland
-COPY scripts/tui/install-anland-mango.sh /usr/local/sbin/install-anland-mango
-COPY scripts/tui/install-anland-denial.sh /usr/local/sbin/install-anland-denial
-COPY scripts/install-anland-desktop.sh /usr/local/sbin/install-anland-desktop
-COPY scripts/tui/install-mesa.sh /usr/local/sbin/install-mesa
-COPY scripts/tui/install-hangover-wine.sh /usr/local/sbin/install-hangover-wine
-COPY scripts/tui/install-winefonts.sh /usr/local/sbin/install-winefonts
-COPY scripts/tui/droidspaces-tui.sh /usr/local/bin/droidspaces-tui
-COPY scripts/install-desktop.sh /usr/local/sbin/install-desktop
-COPY scripts/configure-desktop.sh /usr/local/sbin/configure-desktop
-COPY scripts/configure-chrome.sh /usr/local/sbin/configure-chrome
-COPY scripts/start-desktop-session.sh /usr/local/bin/start-desktop-session
-COPY scripts/desktops/ /usr/local/lib/droidspaces/desktops/
-COPY scripts/etc/wireplumber/wireplumber.conf.d/Anland-Audio.conf /tmp/Anland-Audio.conf
-RUN if [ "$DISPLAY_BACKEND" = "anland-wayland" ]; then \
-        install -D -m 0644 /tmp/Anland-Audio.conf /etc/wireplumber/wireplumber.conf.d/Anland-Audio.conf; \
-    fi && \
-    rm -f /tmp/Anland-Audio.conf
+# 构建时只读挂载源码，由统一脚本安装所需文件。
+RUN --mount=type=bind,source=scripts,target=/run/droidspaces-scripts \
+    --mount=type=bind,from=droidspaces-tui,target=/run/droidspaces-tui \
+    bash /run/droidspaces-scripts/install-rootfs-tools.sh --tui-dir /run/droidspaces-tui
 
 # Fedora 容器基础镜像默认只解包 en_US 翻译文件，桌面的 zh_CN 翻译会在
 # RPM 安装时被过滤；全局放开全部语言，供所有桌面共用。
@@ -55,27 +35,20 @@ RUN echo '%_install_langs all' > /etc/rpm/macros.image-language-conf && \
     echo "fastestmirror=True" >> /etc/dnf/dnf.conf && \
     echo "defaultyes=True" >> /etc/dnf/dnf.conf
 
-RUN chmod +x /usr/local/sbin/install-anland-* /usr/local/sbin/install-mesa /usr/local/sbin/install-hangover-wine /usr/local/sbin/install-winefonts /usr/local/sbin/install-desktop /usr/local/sbin/configure-desktop /usr/local/sbin/configure-chrome /usr/local/bin/droidspaces-tui /usr/local/bin/start-desktop-session /usr/local/lib/droidspaces/desktops/*.sh && \
-    ln -s droidspaces-tui /usr/local/bin/dstui && \
-    ln -s droidspaces-tui /usr/local/bin/ds-tui && \
-    dnf install -y --setopt=install_weak_deps=False \
+RUN dnf install -y --setopt=install_weak_deps=False \
     # 核心工具组件
-    bash jq dialog coreutils file findutils grep sed gawk curl wget ca-certificates bash-completion systemd-udev dbus-daemon systemd systemd-pam systemd-resolved fastfetch \
+    bash jq dialog util-linux coreutils diffutils file findutils grep sed gawk curl wget ca-certificates bash-completion systemd-udev dbus-daemon systemd systemd-pam systemd-resolved fastfetch \
     # 用户请求的基础开发/编辑工具
     git nano sudo \
     # 网络与 SSH 工具（包含 DHCP 客户端）
-    openssh-server net-tools iptables iptables-legacy iputils iproute bind-utils dhcp-client \
+    openssh-server net-tools iptables iptables-legacy iputils iproute bind-utils dhcp-client systemd-networkd \
     # 用于系统监控的 procps 进程工具
     procps-ng \
     # 核心内核模块支持及语言包
     kmod tzdata tar glibc-locale-source glibc-langpack-en glibc-langpack-zh && \
     /usr/local/sbin/install-desktop "$DESKTOP" && \
-    # 输入法 fcitx5 (可选)
     if [ "$ENABLE_srf_ARG" = "true" ]; then \
-        dnf install -y  fcitx5 fcitx5-qt fcitx5-gtk ; \
-    fi && \
-    if [ "$ENABLE_srf_ARG" = "true" ] && [ "$ENABLE_zh_tz_ARG" = "true" ]; then \
-        dnf install -y --setopt=install_weak_deps=False fcitx5-chinese-addons; \
+        /usr/local/sbin/install-fcitx5 install "${ENABLE_zh_tz_ARG:-false}"; \
     fi && \
     ## 开发工具集成 (可选)
     if [ "$ENABLE_kfgj_ARG" = "true" ]; then \
@@ -135,16 +108,17 @@ RUN /usr/local/sbin/install-droidspaces-usb-manager --user "${USERNAME}"
 # 初始化环境变量文件；桌面专属变量由对应 profile 管理。
 RUN : > /etc/environment
 
-RUN if [ "$ENABLE_mesa_ARG" = "true" ] && [ "$DISPLAY_BACKEND" = "anland-wayland" ]; then \
-        echo "MESA_LOADER_DRIVER_OVERRIDE=kgsl" >> /etc/environment; \
-        echo "GALLIUM_DRIVER=kgsl" >> /etc/environment; \
-        echo "FD_FORCE_KGSL=1" >> /etc/environment; \
+RUN if [ "$ENABLE_mesa_ARG" = "true" ]; then \
+        if [ "$DISPLAY_BACKEND" = "anland-wayland" ]; then \
+            echo "MESA_LOADER_DRIVER_OVERRIDE=kgsl" >> /etc/environment; \
+            echo "GALLIUM_DRIVER=kgsl" >> /etc/environment; \
+            echo "FD_FORCE_KGSL=1" >> /etc/environment; \
+        elif [ "$DISPLAY_BACKEND" = "zygone-wayland" ]; then \
+            echo "MESA_LOADER_DRIVER_OVERRIDE=kgsl" >> /etc/environment; \
+            echo "FD_FORCE_KGSL=1" >> /etc/environment; \
+        fi; \
     fi
 
-# 修复骁龙8 Gen 2 设备在 Wayland 下的花屏问题
-RUN if [ "$ENABLE_8gen2_wayland_ARG" = "true" ]; then \
-        echo "FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1" >> /etc/environment; \
-    fi
 # 音频选择
 RUN if [ "$PulseAudio" = "socket" ]; then \
         echo "PULSE_SERVER=unix:/tmp/.pulse-socket" >> /etc/environment; \
@@ -152,34 +126,12 @@ RUN if [ "$PulseAudio" = "socket" ]; then \
         echo "PULSE_SERVER=tcp:127.0.0.1:4713" >> /etc/environment; \
     fi
 
-# 输入法开机自启动
+# 配置桌面会话与可选输入法
 COPY scripts/start/ /tmp/droidspaces-start/
 RUN <<'EOF_RUN'
-    if [ "$ENABLE_srf_ARG" = "true" ]; then
-    mkdir -p /home/${USERNAME}/.config/autostart
-    cat <<'EOF' > /home/${USERNAME}/.config/autostart/fcitx5.desktop
-[Desktop Entry]
-Name=Fcitx5
-GenericName=Input Method
-Comment=Start Input Method
-Exec=fcitx5 -d
-Icon=fcitx
-Terminal=false
-Type=Application
-Categories=System;Utility;
-StartupNotify=false
-NoDisplay=true
-EOF
-    cat <<'EOF' >> /etc/environment
-XMODIFIERS=@im=fcitx5
-GTK_IM_MODULE=fcitx5
-QT_IM_MODULE=fcitx5
-SDL_IM_MODULE=fcitx5
-GLFW_IM_MODULE=fcitx
-EOF
-    fi
+    set -e
 
-    if [ "$ENABLE_mesa_ARG" = "true" ] && [ "$DISPLAY_BACKEND" != "anland-wayland" ] ; then
+    if [ "$ENABLE_mesa_ARG" = "true" ] && [ "$DISPLAY_BACKEND" = "x11" ] ; then
         cat <<'EOF' >> /etc/environment
 MESA_LOADER_DRIVER_OVERRIDE=kgsl
 TU_DEBUG=noconform
@@ -197,8 +149,19 @@ RUN if [ "$ENABLE_mesa_ARG" = "true" ]; then \
         echo "--> [跳过] 未开启 Mesa 驱动安装"; \
     fi
 
-# 安装并配置原生 ARM64 Google Chrome。
-RUN /usr/local/sbin/configure-chrome "$DESKTOP" "$DISPLAY_BACKEND"
+# 安装并配置原生 ARM64 Google Chrome；可用 -C false 跳过。
+RUN if [ "$ENABLE_chrome_ARG" = "true" ]; then \
+        /usr/local/sbin/configure-chrome "$DESKTOP" "$DISPLAY_BACKEND"; \
+    else \
+        echo "--> [跳过] 未启用 Google Chrome"; \
+    fi
+
+# 为 Fedora 43/44/45 桌面镜像默认安装 Mission Center（dnf 托管）
+RUN if [ "$DESKTOP" != "none" ]; then \
+        /usr/local/sbin/install-mission-center --1 --user "${USERNAME}"; \
+    else \
+        echo "--> [跳过] 无桌面镜像不安装 Mission Center"; \
+    fi
 
 # 修复容器内的 DHCP 网络服务配置
 RUN mkdir -p /etc/systemd/network && \
@@ -271,14 +234,14 @@ if [ -f "$GUEST_SYSTEMD_PATH/dbus.service" ]; then
 fi
 
 if [ "$ENABLE_yj_ARG" = "true" ]; then
-    for service in systemd-udevd.service systemd-resolved.service systemd-networkd.service NetworkManager.service; do
+    for service in systemd-udevd.service NetworkManager.service; do
         if [ -f "$GUEST_SYSTEMD_PATH/$service" ]; then
             ln -sf "$GUEST_SYSTEMD_PATH/$service" "/etc/systemd/system/multi-user.target.wants/$service"
         fi
     done
 else
     # 未启用硬件支持时，屏蔽容器内不需要的系统服务
-    for service in systemd-udevd.service systemd-resolved.service systemd-networkd.service NetworkManager.service; do
+    for service in systemd-udevd.service NetworkManager.service; do
         ln -sf /dev/null "/etc/systemd/system/$service"
     done
 fi
@@ -306,17 +269,29 @@ for unit in systemd-udevd.service systemd-udev-trigger.service systemd-udev-sett
     printf "[Unit]\nConditionPathIsReadWrite=\n" > "/etc/systemd/system/${unit}.d/99-readonly-fix.conf"
 done
 
-# 仅在 NAT 或网关网络模式下启动网络服务
-for unit in NetworkManager.service dhcpcd.service systemd-resolved.service systemd-networkd.service; do
-    if [ -f "$GUEST_SYSTEMD_PATH/$unit" ] || [ -f "/etc/systemd/system/multi-user.target.wants/$unit" ]; then
-        mkdir -p "/etc/systemd/system/${unit}.d"
-        cat > "/etc/systemd/system/${unit}.d/99-netmode-limit.conf" << 'EOF'
-[Service]
-ExecCondition=
-ExecCondition=/bin/sh -c "grep -qE 'net_mode=(nat|gateway)' /run/droidspaces/container.config"
-EOF
-    fi
+# 网关模式未指定 DNS 时，Droidspaces 将 /etc/resolv.conf 链接到 /run/systemd/resolve/resolv.conf。
+# 无论是否开启硬件识别，都由 networkd 获取租约并将网关 DNS 交给 resolved。
+for service in systemd-networkd.service systemd-resolved.service; do
+    ln -sf "$GUEST_SYSTEMD_PATH/$service" "/etc/systemd/system/multi-user.target.wants/$service"
 done
+
+limit_net_mode() {
+    mkdir -p "/etc/systemd/system/$1.d"
+    cat > "/etc/systemd/system/$1.d/99-netmode-limit.conf" << EOF
+[Service]
+ExecCondition=/usr/bin/grep -qxE 'net_mode=$2' /run/droidspaces/container.config
+EOF
+}
+
+# 网关模式只允许 networkd 管理 eth*，避免多个 DHCP 客户端争用接口。
+limit_net_mode systemd-networkd.service gateway
+limit_net_mode NetworkManager.service nat
+limit_net_mode dhcpcd.service nat
+if [ "$ENABLE_yj_ARG" = "true" ]; then
+    limit_net_mode systemd-resolved.service '(nat|gateway)'
+else
+    limit_net_mode systemd-resolved.service gateway
+fi
 
 for unit in systemd-udevd.service systemd-udev-trigger.service systemd-udev-settle.service; do
     if [ -f "$GUEST_SYSTEMD_PATH/$unit" ] || [ -f "/etc/systemd/system/multi-user.target.wants/$unit" ]; then
@@ -341,7 +316,7 @@ After=network.target
 
 [Service]
 Type=forking
-ExecCondition=/bin/sh -c "grep -qE 'net_mode=(nat|gateway)' /run/droidspaces/container.config"
+ExecCondition=/usr/bin/grep -qx net_mode=nat /run/droidspaces/container.config
 ExecStart=/usr/sbin/dhclient
 Restart=on-failure
 
@@ -392,6 +367,7 @@ RUN rm -f \
         /usr/local/sbin/configure-chrome \
         /usr/local/sbin/configure-desktop \
         /usr/local/sbin/install-desktop \
+        /usr/local/sbin/install-fcitx5 \
         /usr/local/sbin/install-anland-desktop \
         /usr/local/sbin/install-droidspaces-usb-manager \
         /usr/local/sbin/systemd257 \

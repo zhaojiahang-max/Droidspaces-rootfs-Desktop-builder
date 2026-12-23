@@ -1,4 +1,48 @@
-FROM ogarcia/archlinux AS customizer
+FROM ogarcia/archlinux AS arch-base
+
+RUN sed -i '/^#ParallelDownloads/s/^#//' /etc/pacman.conf && \
+    sed -i '/NoExtract.*locale/d' /etc/pacman.conf && \
+    sed -i '/NoExtract.*i18n/d' /etc/pacman.conf && \
+    pacman -Sy --noconfirm archlinux-keyring glibc && \
+    pacman -Su --noconfirm
+
+# Arch Mesa 和 Hyprland Anland 的预编译包仍依赖 libdisplay-info.so.3。
+FROM arch-base AS libdisplay-info3
+ARG ENABLE_mesa_ARG
+ARG DESKTOP
+ARG DISPLAY_BACKEND
+
+RUN --mount=type=bind,source=scripts/arch/libdisplay-info3,target=/run/libdisplay-info3 <<'EOF_RUN'
+    set -eu
+    mkdir -p /packages
+    if [ "$ENABLE_mesa_ARG" != "true" ] && \
+       { [ "$DESKTOP" != "hyprland" ] || [ "$DISPLAY_BACKEND" != "anland-wayland" ]; }; then
+        exit 0
+    fi
+
+    pacman -S --noconfirm --needed base-devel meson ninja pkgconf hwdata curl ca-certificates
+    work_dir=$(mktemp -d)
+    cd "$work_dir"
+    install -m 644 /run/libdisplay-info3/PKGBUILD PKGBUILD
+    chown -R nobody:nobody "$work_dir"
+    runuser -u nobody -- env PKGEXT=.pkg.tar.zst makepkg --noconfirm
+
+    # 只将签名和公钥交给下一阶段，临时私钥随构建目录清理。
+    export GNUPGHOME="$work_dir/gnupg"
+    install -d -m 700 "$GNUPGHOME"
+    gpg --batch --pinentry-mode loopback --passphrase '' \
+        --quick-generate-key 'Droidspaces RootFS build' ed25519 sign 0
+    package=/packages/libdisplay-info3.pkg.tar.zst
+    install -m 644 ./*.pkg.tar.zst "$package"
+    gpg --batch --detach-sign "$package"
+    gpg --batch --export > /packages/signing-key.gpg
+    gpg --batch --export-ownertrust > /packages/signing-key.trust
+    gpgconf --kill gpg-agent
+    cd /
+    rm -rf "$work_dir"
+EOF_RUN
+
+FROM arch-base AS customizer
 
 #######################################################
 ARG DESKTOP
@@ -9,53 +53,25 @@ ARG ENABLE_binfmt_ARG
 ARG ENABLE_yj_ARG
 ARG ENABLE_mesa_ARG
 ARG DISPLAY_BACKEND
-ARG ENABLE_8gen2_wayland_ARG
 ARG ENABLE_kfgj_ARG
 ARG ENABLE_zip_ARG
 ARG ENABLE_docker_ARG
 ARG ENABLE_srf_ARG
 ARG ENABLE_systemd257_ARG
+ARG ENABLE_chrome_ARG=true
 ARG USERNAME
 ARG ANLAND_RELEASE_REPOSITORY=Goldzxcbug/droidspaces-package
 ARG ANLAND_PACKAGE_REVISION=unknown
 ######################################################
 
-COPY scripts/install-usb-manager.sh /usr/local/sbin/install-droidspaces-usb-manager
-COPY scripts/systemd257.sh /usr/local/sbin/systemd257
-COPY scripts/tui/install-anland-kde.sh /usr/local/sbin/install-anland-kde
-COPY scripts/tui/install-anland-gnome.sh /usr/local/sbin/install-anland-gnome
-COPY scripts/tui/install-anland-next.sh /usr/local/sbin/install-anland-next
-COPY scripts/tui/install-anland-niri.sh /usr/local/sbin/install-anland-niri
-COPY scripts/tui/install-anland-hyprland.sh /usr/local/sbin/install-anland-hyprland
-COPY scripts/tui/install-anland-mango.sh /usr/local/sbin/install-anland-mango
-COPY scripts/tui/install-anland-denial.sh /usr/local/sbin/install-anland-denial
-COPY scripts/install-anland-desktop.sh /usr/local/sbin/install-anland-desktop
-COPY scripts/tui/install-mesa.sh /usr/local/sbin/install-mesa
-COPY scripts/tui/install-hangover-wine.sh /usr/local/sbin/install-hangover-wine
-COPY scripts/tui/install-winefonts.sh /usr/local/sbin/install-winefonts
-COPY scripts/tui/droidspaces-tui.sh /usr/local/bin/droidspaces-tui
-COPY scripts/install-desktop.sh /usr/local/sbin/install-desktop
-COPY scripts/configure-desktop.sh /usr/local/sbin/configure-desktop
-COPY scripts/configure-chrome.sh /usr/local/sbin/configure-chrome
-COPY scripts/start-desktop-session.sh /usr/local/bin/start-desktop-session
-COPY scripts/desktops/ /usr/local/lib/droidspaces/desktops/
-COPY scripts/etc/wireplumber/wireplumber.conf.d/Anland-Audio.conf /tmp/Anland-Audio.conf
-RUN if [ "$DISPLAY_BACKEND" = "anland-wayland" ]; then \
-        install -D -m 0644 /tmp/Anland-Audio.conf /etc/wireplumber/wireplumber.conf.d/Anland-Audio.conf; \
-    fi && \
-    rm -f /tmp/Anland-Audio.conf
+# 构建时只读挂载源码，由统一脚本安装所需文件。
+RUN --mount=type=bind,source=scripts,target=/run/droidspaces-scripts \
+    --mount=type=bind,from=droidspaces-tui,target=/run/droidspaces-tui \
+    bash /run/droidspaces-scripts/install-rootfs-tools.sh --tui-dir /run/droidspaces-tui
 
-RUN chmod +x /usr/local/sbin/install-anland-* /usr/local/sbin/install-mesa /usr/local/sbin/install-hangover-wine /usr/local/sbin/install-winefonts /usr/local/sbin/install-desktop /usr/local/sbin/configure-desktop /usr/local/sbin/configure-chrome /usr/local/bin/droidspaces-tui /usr/local/bin/start-desktop-session /usr/local/lib/droidspaces/desktops/*.sh && \
-    ln -s droidspaces-tui /usr/local/bin/dstui && \
-    ln -s droidspaces-tui /usr/local/bin/ds-tui && \
-    sed -i '/^#ParallelDownloads/s/^#//' /etc/pacman.conf && \
-    sed -i '/NoExtract.*locale/d' /etc/pacman.conf && \
-    sed -i '/NoExtract.*i18n/d' /etc/pacman.conf && \
-    pacman -Sy --noconfirm archlinux-keyring glibc && \
-    pacman -Su --noconfirm && \
-    pacman -S --noconfirm --needed \
+RUN pacman -S --noconfirm --needed \
     # 核心工具组件
-    bash jq dialog coreutils file findutils grep sed gawk curl wget ca-certificates bash-completion dbus systemd pam fastfetch logrotate \
+    bash jq dialog util-linux coreutils diffutils file findutils grep sed gawk curl wget ca-certificates bash-completion dbus systemd pam fastfetch logrotate \
     # 用户请求的基础开发/编辑工具
     git nano sudo \
     # 网络与 SSH 工具
@@ -65,12 +81,8 @@ RUN chmod +x /usr/local/sbin/install-anland-* /usr/local/sbin/install-mesa /usr/
     # 核心内核模块支持
     kmod tzdata tar && \
     /usr/local/sbin/install-desktop "$DESKTOP" && \
-    #输入法 fcitx5 (可选)
     if [ "$ENABLE_srf_ARG" = "true" ]; then \
-        pacman -S --noconfirm --needed fcitx5-im; \
-    fi && \
-    if [ "$ENABLE_srf_ARG" = "true" ] && [ "$ENABLE_zh_tz_ARG" = "true" ]; then \
-        pacman -S --noconfirm --needed fcitx5-chinese-addons; \
+        /usr/local/sbin/install-fcitx5 install "${ENABLE_zh_tz_ARG:-false}"; \
     fi && \
     ## 开发工具集成 (可选)
     if [ "$ENABLE_kfgj_ARG" = "true" ]; then \
@@ -87,6 +99,21 @@ RUN chmod +x /usr/local/sbin/install-anland-* /usr/local/sbin/install-mesa /usr/
         pacman -S --noconfirm --needed \
         docker docker-compose; \
     fi
+
+# 在 Anland 和 Mesa 安装前满足旧 ABI 依赖，构建公钥仅用于本次安装。
+RUN --mount=type=bind,from=libdisplay-info3,source=/packages,target=/run/arch-packages <<'EOF_RUN'
+    set -eu
+    package_dir=/run/arch-packages
+    package="$package_dir/libdisplay-info3.pkg.tar.zst"
+    if [ -f "$package" ] && ! pacman -T 'libdisplay-info.so=3-64' > /dev/null; then
+        keyring=$(mktemp -d)
+        trap 'rm -rf "$keyring"' EXIT
+        touch "$keyring/pubring.gpg"
+        gpg --homedir "$keyring" --batch --import "$package_dir/signing-key.gpg"
+        gpg --homedir "$keyring" --batch --import-ownertrust "$package_dir/signing-key.trust"
+        pacman --gpgdir "$keyring" -U --noconfirm "$package"
+    fi
+EOF_RUN
 
 # 启用 Anland 时从固定滚动 GitHub Release 安装对应桌面的 ARM64 包。
 RUN if [ "$DISPLAY_BACKEND" = "anland-wayland" ]; then \
@@ -141,43 +168,23 @@ RUN if [ "$PulseAudio" = "socket" ]; then \
         echo "PULSE_SERVER=tcp:127.0.0.1:4713" >> /etc/environment; \
     fi
 
-RUN if [ "$ENABLE_mesa_ARG" = "true" ] && [ "$DISPLAY_BACKEND" = "anland-wayland" ]; then \
-        echo 'MESA_LOADER_DRIVER_OVERRIDE=kgsl' >> /etc/environment; \
-        echo 'GALLIUM_DRIVER=kgsl' >> /etc/environment; \
-        echo 'FD_FORCE_KGSL=1' >> /etc/environment; \
+RUN if [ "$ENABLE_mesa_ARG" = "true" ]; then \
+        if [ "$DISPLAY_BACKEND" = "anland-wayland" ]; then \
+            echo 'MESA_LOADER_DRIVER_OVERRIDE=kgsl' >> /etc/environment; \
+            echo 'GALLIUM_DRIVER=kgsl' >> /etc/environment; \
+            echo 'FD_FORCE_KGSL=1' >> /etc/environment; \
+        elif [ "$DISPLAY_BACKEND" = "zygone-wayland" ]; then \
+            echo 'MESA_LOADER_DRIVER_OVERRIDE=kgsl' >> /etc/environment; \
+            echo 'FD_FORCE_KGSL=1' >> /etc/environment; \
+        fi; \
     fi
 
-RUN if [ "$ENABLE_8gen2_wayland_ARG" = "true" ]; then \
-        echo 'FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1' >> /etc/environment; \
-    fi
-
-# 输入法与桌面会话配置
+# 配置桌面会话与可选输入法
 COPY scripts/start/ /tmp/droidspaces-start/
 RUN <<'EOF_RUN'
-    if [ "$ENABLE_srf_ARG" = "true" ]; then
-    mkdir -p /home/${USERNAME}/.config/autostart
-    cat <<'EOF' > /home/${USERNAME}/.config/autostart/fcitx5.desktop
-[Desktop Entry]
-Name=Fcitx5
-GenericName=Input Method
-Comment=Start Input Method
-Exec=fcitx5 -d
-Icon=fcitx
-Terminal=false
-Type=Application
-Categories=System;Utility;
-StartupNotify=false
-NoDisplay=true
-EOF
-    cat <<'EOF' >> /etc/environment
-XMODIFIERS=@im=fcitx5
-GTK_IM_MODULE=fcitx5
-QT_IM_MODULE=fcitx5
-SDL_IM_MODULE=fcitx5
-GLFW_IM_MODULE=fcitx
-EOF
-fi
-    if [ "$ENABLE_mesa_ARG" = "true" ] && [ "$DISPLAY_BACKEND" != "anland-wayland" ] ; then
+    set -e
+
+    if [ "$ENABLE_mesa_ARG" = "true" ] && [ "$DISPLAY_BACKEND" = "x11" ] ; then
         cat <<'EOF' >> /etc/environment
 MESA_LOADER_DRIVER_OVERRIDE=kgsl
 TU_DEBUG=noconform
@@ -195,8 +202,19 @@ RUN if [ "$ENABLE_mesa_ARG" = "true" ]; then \
         echo "--> [跳过] 未开启 Mesa 驱动安装"; \
     fi
 
-# 安装并配置原生 ARM64 Google Chrome。
-RUN /usr/local/sbin/configure-chrome "$DESKTOP" "$DISPLAY_BACKEND"
+# 安装并配置原生 ARM64 Google Chrome；可用 -C false 跳过。
+RUN if [ "$ENABLE_chrome_ARG" = "true" ]; then \
+        /usr/local/sbin/configure-chrome "$DESKTOP" "$DISPLAY_BACKEND"; \
+    else \
+        echo "--> [跳过] 未启用 Google Chrome"; \
+    fi
+
+# 为桌面镜像默认安装 Mission Center（容器与移动端 SoC 适配版，pacman 托管）
+RUN if [ "$DESKTOP" != "none" ]; then \
+        /usr/local/sbin/install-mission-center --1 --user "${USERNAME}"; \
+    else \
+        echo "--> [跳过] 无桌面镜像不默认安装 Mission Center"; \
+    fi
 
 # 修复容器内的 DHCP 网络服务配置
 RUN mkdir -p /etc/systemd/network && \
@@ -364,6 +382,7 @@ RUN rm -f \
         /usr/local/sbin/configure-chrome \
         /usr/local/sbin/configure-desktop \
         /usr/local/sbin/install-desktop \
+        /usr/local/sbin/install-fcitx5 \
         /usr/local/sbin/install-anland-desktop \
         /usr/local/sbin/install-droidspaces-usb-manager \
         /usr/local/sbin/systemd257 \

@@ -8,13 +8,15 @@
 
 | 桌面与后端 | 手动启动命令 |
 | --- | --- |
-| KDE + X11（Arch 不支持） | `DISPLAY=:5 startplasma-x11` |
-| KDE + Anland Wayland | `startplasma-wayland` |
-| KDE Mobile + Anland Wayland | `startplasmamobile` |
-| GNOME + Anland Wayland | `gnome-session --session=gnome` |
+| KDE + X11（Fedora 45 与 Arch 不支持） | `DISPLAY=:5 startplasma-x11` |
+| KDE + Anland Wayland / Zygone | `startplasma-wayland` |
+| KDE Mobile + Anland Wayland / Zygone | `startplasmamobile` |
+| GNOME + Anland Wayland / Zygone | `gnome-session --session=gnome` |
 | Anland Next | `/usr/bin/anland-session` |
-| Niri | `/usr/bin/niri-anland` |
-| Hyprland | `/usr/bin/hyprland-anland` |
+| Niri + Anland Wayland | `/usr/bin/niri-anland` |
+| Niri + Zygone（Fedora 43/44/45、Arch） | `start-desktop-session` |
+| Hyprland + Anland Wayland | `/usr/bin/hyprland-anland` |
+| Hyprland + Zygone（Arch） | `start-desktop-session` |
 | Mango | `/usr/bin/mango-anland` |
 | Denial | `/usr/bin/denial-anland` |
 
@@ -30,9 +32,7 @@ startplasma-x11
 
 ### Wayland 和 Anland 宿主端配置
 
-Anland Wayland 支持 Debian 13、Ubuntu 26、Fedora 43/44 和 Arch。Arch KDE 仅使用 Anland Wayland；KDE 使用 patched KWin/Xwayland，GNOME 使用 patched Mutter。GNOME 在这些发行版上安装完整桌面和基础应用。Niri、Hyprland、Mango、Denial 提供轻量会话、终端、XDG portal、音频和字体，用户可自行添加桌面应用。它们的 ARM64 包由 [`droidspaces-package`](https://github.com/Goldzxcbug/droidspaces-package) 发布，RootFS 构建时从对应 Release 安装。
-
-轻量 compositor 各自使用独立的 `desktops/<slug>.sh` profile；profile 会将会话与 Anland/Mesa 环境写入 `/etc/environment`。统一桌面启动入口直接运行包提供的 compositor 命令，不使用 `--session`。
+Anland Wayland 支持 Debian 13、Ubuntu 26、Fedora 43/44/45 和 Arch。Fedora 45 与 Arch 的 KDE 仅支持 Wayland（Anland Wayland 或 Zygone Wayland）；在 Anland Wayland 下，KDE 使用 patched KWin/Xwayland，GNOME 使用 patched Mutter。GNOME 在这些发行版上安装完整桌面和基础应用。Niri、Hyprland、Mango、Denial 提供轻量会话、终端、XDG portal、音频和字体，用户可自行添加桌面应用。它们的 ARM64 包由 [`droidspaces-package`](https://github.com/Goldzxcbug/droidspaces-package) 发布，RootFS 构建时从对应 Release 安装。
 
 在 Android 设备上完成以下准备：
 
@@ -49,20 +49,46 @@ Anland Wayland 支持 Debian 13、Ubuntu 26、Fedora 43/44 和 Arch。Arch KDE �
 
 启动容器并以普通用户登录。KDE 可手动运行 `startplasma-wayland`；KDE Mobile 使用 `startplasmamobile`；GNOME 使用 `gnome-session --session=gnome`。
 
+### Zygone 宿主端配置与使用
+
+`zygone-wayland` 显示后端直接运行发行版官方 ARM64 软件源中的原版 Wayland 桌面与合成器（不引入第三方 COPR/AUR，也无需安装 Anland 补丁包）：
+
+- `KDE`、`KDE mobile`、`GNOME`：支持 Debian 13、Ubuntu 26、Fedora 43/44/45 和 Arch。
+- `Niri`：支持 Fedora 43/44/45 和 Arch（官方源 `niri` + `xwayland-satellite` 及默认 `config.kdl`）。
+- `Hyprland`：支持 Arch（官方 `extra` 源 `hyprland` + `xdg-desktop-portal-hyprland` + `xorg-xwayland`）。
+- Debian 13 / Ubuntu 26 官方 apt 源不含 `niri`/`hyprland`，Fedora 43–45 官方源已无 `hyprland`，因此这些组合保持不支持。
+
+1. **宿主机准备**：在 Android 设备上安装 Zygone 的 KernelSU / Magisk 模块（`v1.3.0+`），确保宿主机常驻守护进程 `zygone daemon` 正在运行，并通过 `zygone check` 检查环境就绪。
+2. **容器挂载与推荐配置**：Zygone RootFS 归档内置的 `container.config` 已自动配置 `enable_anland=0`、`enable_termux_x11=0`、`enable_pulseaudio=0` 以及绑定挂载：
+
+   ```text
+   /data/local/zygone/guest:/run/zygone
+   ```
+
+   如果手动配置容器，请确保添加该绑定挂载，并保持 Termux:X11 和 Anland 关闭。开机自启动时，`start-desktop-session` 会自动等待 `/run/zygone/wayland-0` 就绪并加载 `/run/zygone/env`。
+3. **音频**：镜像自动安装 `/etc/pipewire/pipewire.conf.d/zygone.conf`，通过 PipeWire `pipe-tunnel` 将音频直接输出到 `/run/zygone/speaker`，无需启用 PulseAudio。
+4. **返回 Android 与重新进入**：可通过 Zygone 菜单/手势随时返回 Android，桌面会话会在后台继续运行；需要切回桌面时，在宿主机执行 `zygone show`（或从 Zygone 入口重新打开）。
+5. **缩放与屏幕方向**：请在 Zygone 菜单中调整显示缩放比例；**不要**在 KDE/GNOME 桌面内部旋转屏幕方向，以免与宿主机方向同步冲突。
+6. **GNOME 运行模式**：GNOME 49/50（Ubuntu 26、Fedora 43/44/45、Arch）通过 systemd 用户级 drop-in 使用 `gnome-shell --devkit` 启动，并预加载 `mutter-devkit` 触控垫片（`/usr/local/lib/droidspaces/libmdk-touch-shim.so`）以同时保留触控、指针与键盘输入；Debian 13（GNOME 48）则通过 drop-in 使用 `gnome-shell --nested --wayland`。
+
+### Fcitx5 输入法
+
+构建时开启 `enable_srf` 即可安装 Fcitx5。中文环境会预设拼音，进入桌面后在输入框按 `Ctrl+Space` 切换。Wayland 会话中的 GTK3/4 和较新的 Qt6 应用优先使用 Wayland 输入协议，XWayland 应用通过 XIM 或 GTK、Qt 输入法模块接入同一个 Fcitx5 实例。Anland Next 的原生 GTK、Qt 应用使用 Fcitx5 模块。
+
+Wayland 镜像中的 Chrome 默认走 Wayland 输入法。要验证 XWayland 路径，退出已打开的 Chrome，再运行 `google-chrome --ozone-platform=x11`，在地址栏测试拼音。也可以使用 `GDK_BACKEND=x11` 或 `QT_QPA_PLATFORM=xcb` 分别启动 GTK 或 Qt 应用进行验证。
+
 ### 安装或更新 Anland 桌面组件
 
-构建时会自动获取匹配包。若要在已运行的 ARM64 RootFS 中单独安装，可从仓库根目录执行：
+构建时会自动获取匹配包。若要在已运行的 ARM64 RootFS 中单独安装，可在容器内执行：
 
 ```bash
-sudo ./scripts/tui/install-anland-kde.sh
+sudo install-anland-kde
 ```
 
-GNOME 安装器可在 Debian 13、Ubuntu 26、Fedora 43/44 与 Arch Linux ARM 上使用：
+GNOME 安装器可在 Debian 13、Ubuntu 26、Fedora 43/44/45 与 Arch Linux ARM 上使用：
 
 ```bash
-sudo ./scripts/tui/install-anland-gnome.sh
+sudo install-anland-gnome
 ```
-
-GNOME 安装器已支持 Debian、Ubuntu、Fedora 和 Arch 的包格式，并从 `anland-gnome-packages` Release 清单读取匹配目标。
 
 安装器选项、下载源和校验方式见[脚本说明](../../scripts/README.md#anland-kde-安装器)。

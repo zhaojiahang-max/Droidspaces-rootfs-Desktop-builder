@@ -15,6 +15,7 @@ on:
           - Ubuntu-26
           - Fedora-43
           - Fedora-44
+          - Fedora-45
           - Arch
           - all
           - all-wayland
@@ -44,18 +45,19 @@ on:
         type: string
         default: ""
       desktop_autostart:
-        description: Start desktop on boot
+        description: Start desktop on boot (auto-disabled when desktop is none)
         required: true
         type: boolean
         default: true
       display_backend:
-        description: Display backend (Arch KDE and KDE mobile/GNOME/Anland Next/Niri/Hyprland/Mango/Denial always use Anland Wayland)
+        description: Display backend (x11 auto-upgrades to anland-wayland on Wayland-only targets/desktops; zygone-wayland supports KDE/KDE mobile/GNOME on Debian-13/Ubuntu-26/Fedora-43..45/Arch, Niri on Fedora-43..45/Arch, and Hyprland on Arch)
         required: true
         type: choice
         default: x11
         options:
           - x11
           - anland-wayland
+          - zygone-wayland
       PulseAudio:
         description: PulseAudio forwarding
         required: true
@@ -75,11 +77,6 @@ on:
         required: true
         type: boolean
         default: true
-      enable_8gen2_wayland:
-        description: Fix Snapdragon 8 Gen 2 Wayland corruption
-        required: true
-        type: boolean
-        default: false
       nosnap:
         description: Remove Ubuntu Snap
         required: true
@@ -90,6 +87,11 @@ on:
         required: true
         type: boolean
         default: false
+      enable_chrome:
+        description: Install Google Chrome
+        required: true
+        type: boolean
+        default: true
       enable_srf:
         description: Enable fcitx5
         required: true
@@ -144,9 +146,9 @@ jobs:
       PulseAudio: ${{ inputs.PulseAudio }}
       enable_zh_tz: ${{ inputs.enable_zh_tz }}
       enable_mesa: ${{ inputs.enable_mesa }}
-      enable_8gen2_wayland: ${{ inputs.enable_8gen2_wayland }}
       nosnap: ${{ inputs.nosnap }}
       enable_systemd257: ${{ inputs.enable_systemd257 }}
+      enable_chrome: ${{ inputs.enable_chrome }}
       enable_srf: ${{ inputs.enable_srf }}
       enable_binfmt: ${{ inputs.enable_binfmt }}
       enable_yj: ${{ inputs.enable_yj }}

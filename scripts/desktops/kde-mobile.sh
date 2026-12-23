@@ -10,21 +10,32 @@ configure_environment() {
     local -a assignments=(
         XDG_SESSION_CLASS=user
         XCURSOR_SIZE=48
-        WAYLAND_DISPLAY=wayland-0
-        QT_QPA_PLATFORM=wayland
-        ANLAND=1
-        ANLAND_SOCKET=/run/display.sock
-        ANLAND_DRM_DEVICE=/dev/dri/renderD128
-        ANLAND_SKIP_IMPLICIT_SYNC_WAIT=1
     )
 
-    [[ "$backend" == anland-wayland ]] || {
-        echo "KDE mobile 显示后端无效：$backend" >&2
-        return 1
-    }
-    case "$ID" in
-        arch|archarm|archlinux)
-            assignments+=(XWAYLAND_GBM_DEVICE=/dev/dri/renderD128)
+    case "$backend" in
+        anland-wayland)
+            assignments+=(
+                WAYLAND_DISPLAY=wayland-0
+                QT_QPA_PLATFORM=wayland
+                ANLAND=1
+                ANLAND_SOCKET=/run/display.sock
+                ANLAND_DRM_DEVICE=/dev/dri/renderD128
+                ANLAND_SKIP_IMPLICIT_SYNC_WAIT=1
+            )
+            case "$ID" in
+                arch|archarm|archlinux)
+                    assignments+=(XWAYLAND_GBM_DEVICE=/dev/dri/renderD128)
+                    ;;
+            esac
+            ;;
+        zygone-wayland)
+            assignments+=(
+                'QT_QPA_PLATFORM="wayland;xcb"'
+            )
+            ;;
+        *)
+            echo "KDE mobile 显示后端无效：$backend" >&2
+            return 1
             ;;
     esac
 
@@ -39,11 +50,11 @@ install_apt() {
     case "$ID:$VERSION_ID" in
         debian:13)
             apt-get install -y --no-install-recommends \
-                dbus-x11 x11-xserver-utils fonts-noto-cjk fonts-noto-color-emoji wayland-utils xserver-xorg dbus-user-session \
+                dbus-x11 x11-xserver-utils fonts-noto-cjk fonts-noto-color-emoji wayland-utils xwayland xserver-xorg dbus-user-session \
                 plasma-nano plasma-mobile plasma-mobile-phone maliit-keyboard maliit-framework \
-                kwin-wayland pipewire pipewire-alsa pipewire-pulse wireplumber powerdevil plasma-pa upower pulseaudio-utils \
+                kwin-wayland pipewire pipewire-alsa pipewire-pulse wireplumber xdg-desktop-portal xdg-desktop-portal-kde powerdevil plasma-pa upower pulseaudio-utils \
                 konsole dolphin kate kinfocenter mesa-utils vulkan-tools \
-                systemsettings plasma-systemmonitor kde-config-screenlocker kio-extras xdg-user-dirs \
+                systemsettings kde-config-screenlocker kio-extras xdg-user-dirs \
                 dolphin-plugins ffmpegthumbs kdegraphics-thumbnailers kimageformat6-plugins plasma-settings angelfish \
                 gstreamer1.0-plugins-base gstreamer1.0-plugins-good sound-theme-freedesktop libcanberra-pulse \
                 polkit-kde-agent-1 libpam-systemd libpam-modules libpam-kwallet5 \
@@ -53,11 +64,11 @@ install_apt() {
             ;;
         ubuntu:26.04)
             apt-get install -y --no-install-recommends \
-                dbus-x11 x11-xserver-utils fonts-noto-cjk fonts-noto-color-emoji wayland-utils xserver-xorg dbus-user-session \
+                dbus-x11 x11-xserver-utils fonts-noto-cjk fonts-noto-color-emoji wayland-utils xwayland xserver-xorg dbus-user-session \
                 plasma-nano plasma-mobile plasma-mobile-phone maliit-keyboard maliit-framework maliit-server-qt6 \
-                kwin-wayland pipewire pipewire-alsa pipewire-pulse wireplumber powerdevil plasma-pa upower pulseaudio-utils \
+                kwin-wayland pipewire pipewire-alsa pipewire-pulse wireplumber xdg-desktop-portal xdg-desktop-portal-kde powerdevil plasma-pa upower pulseaudio-utils \
                 konsole dolphin kate kinfocenter mesa-utils vulkan-tools \
-                systemsettings plasma-systemmonitor kde-config-screenlocker kio-extras xdg-user-dirs \
+                systemsettings kde-config-screenlocker kio-extras xdg-user-dirs \
                 dolphin-plugins ffmpegthumbs kdegraphics-thumbnailers kimageformat6-plugins plasma-settings angelfish \
                 gstreamer1.0-plugins-base gstreamer1.0-plugins-good sound-theme-freedesktop libcanberra-pulse \
                 polkit-kde-agent-1 libpam-systemd libpam-modules libpam-kwallet5 qml6-module-org-kde-kirigami qml6-module-qtquick-controls \
@@ -72,17 +83,19 @@ install_apt() {
 }
 
 install_fedora() {
+    local settings_package=systemsettings
     case "$VERSION_ID" in
         43|44) ;;
+        45) settings_package=plasma-systemsettings ;;
         *) echo "KDE mobile 不支持 Fedora $VERSION_ID" >&2; return 1 ;;
     esac
 
     dnf install -y --setopt=install_weak_deps=False \
-        dbus-x11 xrandr xset xrdb xhost google-noto-cjk-fonts google-noto-emoji-color-fonts xorg-x11-server-Xorg wayland-utils \
+        dbus-x11 xrandr xset xrdb xhost google-noto-cjk-fonts google-noto-emoji-color-fonts xorg-x11-server-Xorg xorg-x11-server-Xwayland wayland-utils \
         plasma-nano plasma-mobile maliit-keyboard maliit-framework \
-        kwin pipewire pipewire-alsa pipewire-pulseaudio wireplumber powerdevil plasma-pa upower pulseaudio-utils \
+        kwin pipewire pipewire-alsa pipewire-pulseaudio wireplumber xdg-desktop-portal xdg-desktop-portal-kde powerdevil plasma-pa upower pulseaudio-utils \
         konsole dolphin kate kinfocenter glx-utils vulkan-tools \
-        systemsettings plasma-systemmonitor kscreenlocker kio-extras xdg-user-dirs \
+        "$settings_package" kscreenlocker kio-extras xdg-user-dirs \
         dolphin-plugins ffmpegthumbs kdegraphics-thumbnailers kf6-kimageformats plasma-settings angelfish \
         gstreamer1-plugins-base gstreamer1-plugins-good sound-theme-freedesktop libcanberra-gtk3 \
         polkit-kde-agent-1 plasma-workspace breeze-icon-theme plasma-breeze qt6-qtsvg \
@@ -94,10 +107,10 @@ install_arch() {
     pacman -S --noconfirm --needed \
         xorg-xrandr noto-fonts-cjk noto-fonts-emoji plasma-desktop plasma-workspace \
         plasma-mobile plasma-settings plasma-camera plasma-keyboard plasma-nano \
-        kwin qt6-wayland qt6-svg qt6-virtualkeyboard wayland-utils xorg-server \
-        pipewire pipewire-alsa pipewire-pulse wireplumber powerdevil plasma-pa upower \
+        kwin qt6-wayland qt6-svg qt6-virtualkeyboard wayland-utils xorg-xwayland xorg-server \
+        pipewire pipewire-alsa pipewire-pulse wireplumber xdg-desktop-portal xdg-desktop-portal-kde powerdevil plasma-pa upower \
         kscreen ark konsole qmlkonsole dolphin kate kinfocenter mesa-utils libpulse vulkan-tools \
-        aha clinfo dmidecode kfind plasma-systemmonitor filelight glmark2 vkmark \
+        aha clinfo dmidecode kfind filelight glmark2 vkmark \
         systemsettings kscreenlocker kio-extras xdg-user-dirs \
         dolphin-plugins ffmpegthumbs kdegraphics-thumbnailers kimageformats \
         plasma-browser-integration angelfish kclock libcanberra \
